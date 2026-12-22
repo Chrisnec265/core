@@ -1,146 +1,88 @@
-# Network configuration
+# Network Configuration & Safe Defaults Reference
 
-This document covers the network fields accepted by `createSorokitClient` and `resolveNetwork`, the URL rules they enforce, and the errors they return when configuration is invalid.
+This document provides a comprehensive reference for configuring Stellar and Soroban network endpoints in `sorokit-core`, including default presets, validation rules, endpoint failover, and a checklist for safely moving from Testnet to Mainnet.
 
-## Fields
+---
 
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `network` | `"mainnet" \| "testnet" \| "futurenet"` | Yes | Target network. Determines default Horizon and RPC URLs. |
-| `horizonUrl` | `string` | No | Override the default Horizon REST API URL. |
-| `rpcUrl` | `string` | No | Override the default Soroban RPC URL. |
-| `networkPassphrase` | `string` | No | Override the network passphrase. Use only with custom networks. |
-| `horizonEndpoints` | `string[]` | No | Ordered Horizon endpoints. First entry is the primary; the rest are fallbacks. Takes precedence over `horizonUrl`. |
-| `rpcEndpoints` | `string[]` | No | Ordered Soroban RPC endpoints. First entry is the primary; the rest are fallbacks. Takes precedence over `rpcUrl`. |
+## 1. Network Configuration Options
 
-## URL rules
-
-Both `horizonUrl` and `rpcUrl` (and entries in `horizonEndpoints` / `rpcEndpoints`) must satisfy one of the following:
-
-- An `https://` URL for any host, e.g. `https://horizon.stellar.org`
-- An `http://` URL whose hostname is `localhost`, `127.0.0.1`, or `::1`, e.g. `http://localhost:8000`
-
-Plain HTTP on public hosts, non-HTTP(S) protocols (e.g. `ftp://`, `ws://`), and malformed strings are rejected at client creation time.
-
-> **Note on query parameters.** Some RPC providers embed API keys directly in the endpoint URL as a query parameter, e.g. `https://rpc.example.com/soroban?apiKey=…`. The SDK accepts these URLs as structurally valid — the validator only checks the protocol and hostname. Query parameters are stripped from any URL that appears in an error message to avoid leaking credentials.
-
-## Error codes
-
-| Situation | `SorokitErrorCode` |
-|---|---|
-| `network` is missing or not one of the three known values | `INVALID_NETWORK` |
-| `horizonUrl` or `rpcUrl` is provided but does not meet the URL rules | `INVALID_CONFIG` |
-| Any other configuration field is invalid | `INVALID_CONFIG` |
-
-Errors from `resolveNetwork` use `INVALID_NETWORK` for both the unknown-network and malformed-URL cases because that function's scope is network resolution; `createSorokitClient` / `validateClientConfig` use `INVALID_CONFIG` for URL fields because they validate the full client configuration object.
-
-## Error messages
-
-Every error message names the invalid field and describes the expected shape. For example:
-
-```
-Invalid horizonUrl (http://example.com/horizon).
-Expected a valid HTTPS URL (e.g. https://horizon.example.com),
-or an HTTP URL on localhost / 127.0.0.1 for local development
-(e.g. http://localhost:8000). Plain HTTP on public hosts, non-HTTP(S)
-protocols, and malformed strings are not accepted.
-```
-
-The URL value shown in the message has its query string removed so API keys and tokens are never echoed. The path and host are still included to help identify which endpoint is misconfigured.
-
-## Examples
-
-### Default networks
+Every `sorokit-core` client requires network configuration via `createSorokitClient` or `resolveNetwork`. The configuration shape is defined by `NetworkConfig`:
 
 ```ts
-import { createSorokitClient } from "@sorokit/core";
-
-// Use published defaults — no URL overrides needed.
-const client = createSorokitClient({ network: "testnet" });
-// client.data.networkConfig.horizonUrl === "https://horizon-testnet.stellar.org"
-// client.data.networkConfig.rpcUrl     === "https://soroban-testnet.stellar.org"
-```
-
-### Custom Horizon or RPC endpoint
-
-```ts
-const client = createSorokitClient({
-  network: "mainnet",
-  horizonUrl: "https://my-horizon.example.com",
-  rpcUrl: "https://my-rpc.example.com/soroban",
-});
-```
-
-### Local development node
-
-```ts
-const client = createSorokitClient({
-  network: "testnet",
-  horizonUrl: "http://localhost:8000",
-  rpcUrl: "http://localhost:8001/soroban/rpc",
-});
-```
-
-### Failover endpoints
-
-```ts
-const client = createSorokitClient({
-  network: "mainnet",
-  horizonEndpoints: [
-    "https://primary-horizon.example.com",
-    "https://backup-horizon.example.com",
-  ],
-  rpcEndpoints: [
-    "https://primary-rpc.example.com",
-    "https://backup-rpc.example.com",
-  ],
-});
-```
-
-### Handling configuration errors
-
-```ts
-const result = createSorokitClient({
-  network: "mainnet",
-  horizonUrl: "http://my-public-horizon.example.com", // plain HTTP — not allowed
-});
-
-if (result.status === "error") {
-  // result.error.code    === "INVALID_CONFIG"
-  // result.error.message contains "horizonUrl" and the expected shape
-  console.error(result.error.message);
+export interface NetworkConfig {
+  /** Network identifier: "mainnet" | "testnet" | "futurenet" */
+  network: NetworkType;
+  /** Horizon REST server base URL */
+  horizonUrl: string;
+  /** Soroban JSON-RPC server base URL */
+  rpcUrl: string;
+  /** Stellar network passphrase used to sign transaction envelopes */
+  networkPassphrase: string;
 }
 ```
 
-### Handling an unsupported network
+---
+
+## 2. Canonical Safe Defaults
+
+`sorokit-core` exports `NETWORK_DEFAULTS` with tested, official SDF and provider endpoints:
+
+| Network Preset (`network`) | Horizon Endpoint (`horizonUrl`) | Soroban RPC Endpoint (`rpcUrl`) | Canonical Network Passphrase (`networkPassphrase`) |
+| :--- | :--- | :--- | :--- |
+| **`mainnet`** | `https://horizon.stellar.org` | `https://mainnet.stellar.validationcloud.io/v1/soroban/rpc` | `Public Global Stellar Network ; September 2015` |
+| **`testnet`** | `https://horizon-testnet.stellar.org` | `https://soroban-testnet.stellar.org` | `Test SDF Network ; September 2015` |
+| **`futurenet`** | `https://horizon-futurenet.stellar.org` | `https://rpc-futurenet.stellar.org` | `Test SDF Future Network ; October 2022` |
+
+---
+
+## 3. Custom Endpoints & Overrides
+
+For self-hosted infrastructure or dedicated RPC providers (e.g. Blockdaemon, QuickNode), provide overrides during client creation:
 
 ```ts
-// @ts-ignore — runtime value from user input
-const result = createSorokitClient({ network: userInput });
+import { createSorokitClient } from "sorokit-core";
 
-if (result.status === "error") {
-  // result.error.code === "INVALID_NETWORK"
-  // result.error.message names the bad value and lists valid options
-  console.error(result.error.message);
-}
+const clientResult = createSorokitClient({
+  network: "mainnet",
+  horizonUrl: "https://my-private-horizon.example.com",
+  rpcUrl: "https://my-private-soroban-rpc.example.com",
+});
 ```
 
-## resolveNetwork
-
-`resolveNetwork` is the low-level entry point. It validates overrides independently of the full client config:
+You can also resolve network configuration standalone:
 
 ```ts
-import { resolveNetwork } from "@sorokit/core";
+import { resolveNetwork } from "sorokit-core";
 
-const result = resolveNetwork("testnet", {
-  horizonUrl: "https://my-horizon.example.com",
+const configResult = resolveNetwork("testnet", {
+  rpcUrl: "https://custom-testnet-rpc.example.com",
 });
 
-if (result.status === "error") {
-  // code    === "INVALID_NETWORK"
-  // message names the field and states the URL rule
-  console.error(result.error.message);
+if (configResult.status === "ok") {
+  console.log("Resolved RPC URL:", configResult.data.rpcUrl);
 }
 ```
 
-Error messages from `resolveNetwork` use `INVALID_NETWORK` and follow the same field-naming and sanitization rules.
+---
+
+## 4. URL Validation Behavior
+
+`resolveNetwork` enforces strict security constraints to prevent silent network misdirection:
+
+- **HTTPS Mandatory for Remote Endpoints**: All external URLs must use the `https://` protocol scheme. Unencrypted `http://` URLs for remote hosts are rejected with `INVALID_CONFIG` to prevent man-in-the-middle attacks.
+- **Localhost Exception**: `http://` is permitted strictly for local development on `localhost`, `127.0.0.1`, and `[::1]`.
+- **Structural Validation**: URLs are validated structurally before any network call. Empty strings, malformed syntax, or unsupported protocols (e.g. `ftp://`) return `INVALID_CONFIG` with an actionable error hint.
+- **Invalid Network Identifier**: Passing an unsupported network type returns `INVALID_NETWORK`.
+
+---
+
+## 5. Testnet-to-Mainnet Migration Checklist
+
+Before switching any application or deployment pipeline to Mainnet, verify every item in this checklist:
+
+1. [ ] **Passphrase Verification**: Ensure the client resolves `Public Global Stellar Network ; September 2015`. Signing a transaction with a testnet passphrase on mainnet will fail signature verification.
+2. [ ] **Dedicated Production Endpoints**: Public SDF Horizon and RPC endpoints have rate limits. Configure dedicated RPC endpoints (with API keys or authenticated proxies) for production traffic.
+3. [ ] **Mainnet Safety Limits**: Verify transaction spending limits using `checkMainnetSafety` and `DEFAULT_MAINNET_SAFETY_THRESHOLD_XLM` to prevent accidental large transfers.
+4. [ ] **Fee Policy and Congestion**: Mainnet experiences surge pricing during congestion. Enable fee estimation (`client.transaction.estimateFee`) rather than hardcoding static fees.
+5. [ ] **Key Management**: Ensure real secret keys (`S...`) are stored in secure key vaults (e.g. AWS KMS, HashiCorp Vault) or hardware wallets and never committed to source code or environment files.
+6. [ ] **Preflight Capabilities**: Execute `checkNetworkCapabilities` to verify that your selected mainnet RPC provider is healthy and running Protocol 20+.
