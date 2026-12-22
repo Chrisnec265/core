@@ -1119,6 +1119,32 @@ function isValidUrlString(urlStr: string): boolean {
 }
 
 /**
+ * Human-readable description of the URL shape accepted for horizonUrl / rpcUrl.
+ * Included in every network-URL validation error so callers know what to fix.
+ */
+const NETWORK_URL_RULE =
+  "Expected a valid HTTPS URL (e.g. https://horizon.example.com), " +
+  "or an HTTP URL on localhost / 127.0.0.1 for local development " +
+  "(e.g. http://localhost:8000). Plain HTTP on public hosts, non-HTTP(S) " +
+  "protocols, and malformed strings are not accepted.";
+
+/**
+ * Return a safe representation of a URL for use in error messages.
+ * Strips query parameters so API keys or auth tokens embedded as
+ * `?apiKey=…` are never echoed back to the caller.
+ */
+function sanitizeUrlForError(value: unknown): string {
+  if (typeof value !== "string") return String(value);
+  try {
+    const u = new URL(value);
+    return `${u.protocol}//${u.host}${u.pathname}`.replace(/\/$/, "");
+  } catch {
+    const truncated = value.length > 60 ? `${value.slice(0, 60)}…` : value;
+    return `"${truncated}"`;
+  }
+}
+
+/**
  * Validate client configuration on startup (#137).
  * Checks required fields, types, URL formats, and optional interface implementations.
  */
@@ -1153,7 +1179,8 @@ export function validateClientConfig(
     ) {
       return err(
         SorokitErrorCode.INVALID_CONFIG,
-        `Invalid horizonUrl: ${String(config.horizonUrl)}`,
+        `Invalid horizonUrl (${sanitizeUrlForError(config.horizonUrl)}). ` +
+          NETWORK_URL_RULE,
       );
     }
   }
@@ -1162,7 +1189,8 @@ export function validateClientConfig(
     if (typeof config.rpcUrl !== "string" || !isValidUrlString(config.rpcUrl)) {
       return err(
         SorokitErrorCode.INVALID_CONFIG,
-        `Invalid rpcUrl: ${String(config.rpcUrl)}`,
+        `Invalid rpcUrl (${sanitizeUrlForError(config.rpcUrl)}). ` +
+          NETWORK_URL_RULE,
       );
     }
   }
@@ -1388,14 +1416,15 @@ export function createSorokitClient(
   ) {
     return err(
       SorokitErrorCode.INVALID_CONFIG,
-      `Invalid horizonUrl: ${String(horizonUrl)}`,
+      `Invalid horizonUrl (${sanitizeUrlForError(horizonUrl)}). ` +
+        NETWORK_URL_RULE,
     );
   }
 
   if (!rpcUrl || typeof rpcUrl !== "string" || !isValidUrlString(rpcUrl)) {
     return err(
       SorokitErrorCode.INVALID_CONFIG,
-      `Invalid rpcUrl: ${String(rpcUrl)}`,
+      `Invalid rpcUrl (${sanitizeUrlForError(rpcUrl)}). ` + NETWORK_URL_RULE,
     );
   }
 
